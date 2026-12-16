@@ -24,10 +24,15 @@ public static class FakeWebSocketServer
             var a = userIds[0];
             var b = userIds[^1];
 
+            // Un événement qu'on enverra deux fois, pour tester les doublons.
+            var twice = Json(Login(b, ["8.8.4.4"]));
+
             // La liste des scénarios, envoyés l'un après l'autre.
             string[] scenarios =
             [
                 Json(new { topicName = "channel.metadata", eventBody = new { message = "WebSocket Heartbeat" } }),
+                twice,                                                                 // 1re fois
+                twice,                                                                 // 2e fois -> doublon
                 Json(Login(a, ["8.8.8.8"])),                                           // connexion normale
                 Json(Login(a, ["8.8.8.8"])),                                           // même IP -> cache
                 Json(Login(b, ["10.0.0.5", "1.1.1.1"])),                               // plusieurs IP -> la publique

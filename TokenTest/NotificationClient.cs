@@ -88,6 +88,10 @@ public class NotificationClient
                 Console.WriteLine(geo == null
                     ? "     lieu : localisation inconnue"
                     : $"     lieu : {geo.City}, {geo.Region}, {geo.Country} ({geo.Latitude}, {geo.Longitude})");
+
+                // On enregistre, sauf si l'événement est déjà en base.
+                var saved = await LoginStore.SaveAsync(e, geo);
+                Console.WriteLine(saved ? "     [BASE] enregistré" : $"     [DOUBLON] doublon ignoré ({e.EventId[..8]})");
                 break;
             case Verdict.Ignored:
                 Console.WriteLine($"{time}  [IGNORE] ignoré : {r.Reason}");
