@@ -54,23 +54,19 @@ public static class EventParser
         }
     }
 
-    // remoteIp est une LISTE : on préfère la première IP publique,
-    // sinon la première IP valide (même privée), sinon null.
+    // remoteIp est une LISTE : on prend la première adresse valide (ou null).
     private static string? PickIp(JsonElement body)
     {
         if (!body.TryGetProperty("remoteIp", out var list) || list.ValueKind != JsonValueKind.Array)
             return null;
 
-        string? fallback = null;
         foreach (var item in list.EnumerateArray())
         {
             var ip = item.ValueKind == JsonValueKind.String ? item.GetString() : null;
-            var kind = IpClassifier.Classify(ip);
-
-            if (kind is IpKind.Public or IpKind.Documentation) return ip;
-            if (kind == IpKind.Private) fallback ??= ip;
+            if (ip != null && IPAddress.TryParse(ip, out _))
+                return ip;
         }
-        return fallback;
+        return null;
     }
 
     // Lit un champ texte, ou null s'il n'existe pas.

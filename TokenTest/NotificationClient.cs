@@ -71,15 +71,25 @@ public class NotificationClient
         Console.WriteLine("\nWebSocket fermée");
     }
 
-    // On distingue les heartbeats des vrais événements (le traitement viendra à l'étape 4).
+    // On analyse chaque message et on affiche le verdict.
     private static void Show(string json)
     {
-        if (json.Contains("WebSocket Heartbeat"))
-            Console.WriteLine($"{DateTime.Now:HH:mm:ss}  [HEARTBEAT] heartbeat");
-        else if (json.Contains("v2.audits.entitytype.AuthUser"))
-            Console.WriteLine($"{DateTime.Now:HH:mm:ss}  [EVENEMENT] ÉVÉNEMENT : {json}");
-        else
-            Console.WriteLine($"{DateTime.Now:HH:mm:ss}  · autre : {json}");
+        var r = EventParser.Parse(json);
+        var time = $"{DateTime.Now:HH:mm:ss}";
+
+        switch (r.Verdict)
+        {
+            case Verdict.Kept:
+                var e = r.Event!;
+                Console.WriteLine($"{time}  [OK] {e.AgentName ?? e.AgentId} connecté depuis {e.Ip ?? "IP inconnue"} (événement {e.EventId[..8]})");
+                break;
+            case Verdict.Ignored:
+                Console.WriteLine($"{time}  [IGNORE] ignoré : {r.Reason}");
+                break;
+            case Verdict.Invalid:
+                Console.WriteLine($"{time}  [REJET] rejeté : {r.Reason}");
+                break;
+        }
     }
 
     // Requête avec le jeton Bearer déjà mis.

@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 
 // Un faux serveur WebSocket local, qui imite celui de Genesys.
-// Il envoie un heartbeat toutes les 2 s, et un faux événement de connexion toutes les 3 s.
+// Chaque seconde, il envoie un message différent pour tester tous les cas.
 public static class FakeWebSocketServer
 {
     public const string Url = "ws://localhost:5099/";
@@ -21,36 +21,50 @@ public static class FakeWebSocketServer
             var context = await listener.GetContextAsync().WaitAsync(stop);
             var ws = (await context.AcceptWebSocketAsync(null)).WebSocket;
 
-            for (var tick = 1; !stop.IsCancellationRequested; tick++)
+            var a = userIds[0];
+            var b = userIds[^1];
+
+            // La liste des scénarios, envoyés l'un après l'autre.
+            string[] scenarios =
+            [
+                Json(new { topicName = "channel.metadata", eventBody = new { message = "WebSocket Heartbeat" } }),
+                Json(Login(a, ["8.8.8.8"])),                                           // connexion normale
+                Json(Login(b, ["10.0.0.5", "1.1.1.1"])),                               // plusieurs IP
+                Json(Login(a, [])),                                                    // pas d'IP
+                Json(Login(a, ["n'importe quoi"])),                                    // IP invalide
+                Json(Login(b, ["8.8.8.8"], action: "Logout")),                         // déconnexion -> ignorée
+                Json(Login(b, ["8.8.8.8"], code: "USER_AUTH_FAILURE")),                // échec -> ignoré
+                """{ "topicName": "v2.audits.entitytype.AuthUser", "eventBody": { """, // JSON cassé
+                Json(new { topicName = $"v2.audits.entitytype.AuthUser.entityid.{a}" }), // pas d'eventBody
+            ];
+
+            foreach (var s in scenarios)
             {
                 await Task.Delay(1000, stop);
-
-                if (tick % 2 == 0)
-                    await Send(ws, new { topicName = "channel.metadata", eventBody = new { message = "WebSocket Heartbeat" } });
-
-                if (tick % 3 == 0)
-                    await Send(ws, FakeLogin(userIds[tick / 3 % userIds.Length]));
+                await ws.SendAsync(Encoding.UTF8.GetBytes(s), WebSocketMessageType.Text, true, CancellationToken.None);
             }
+
+            await Task.Delay(Timeout.Infinite, stop);
         }
         catch (OperationCanceledException) { }
         finally { listener.Stop(); }
     }
 
-    // Un événement d'authentification réussie, comme ceux de Genesys.
-    private static object FakeLogin(string userId) => new
+    // Un événement de connexion, comme ceux de Genesys.
+    private static object Login(string userId, string[] ips, string action = "Authenticate", string code = "USER_AUTH_SUCCESS") => new
     {
         topicName = $"v2.audits.entitytype.AuthUser.entityid.{userId}",
         eventBody = new
         {
             id = Guid.NewGuid().ToString(),
             userId,
-            remoteIp = new[] { "8.8.8.8" },
+            remoteIp = ips,
             eventTime = DateTime.UtcNow.ToString("O"),
-            action = "Authenticate",
-            message = new { localizableMessageCode = "USER_AUTH_SUCCESS" },
+            action,
+            message = new { localizableMessageCode = code },
+            entity = new { id = userId, name = $"{userId}@example.com" },
         },
     };
 
-    private static Task Send(WebSocket ws, object body) =>
-        ws.SendAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(body)), WebSocketMessageType.Text, true, CancellationToken.None);
+    private static string Json(object o) => JsonSerializer.Serialize(o);
 }
