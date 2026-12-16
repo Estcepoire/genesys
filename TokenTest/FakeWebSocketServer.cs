@@ -29,7 +29,10 @@ public static class FakeWebSocketServer
             [
                 Json(new { topicName = "channel.metadata", eventBody = new { message = "WebSocket Heartbeat" } }),
                 Json(Login(a, ["8.8.8.8"])),                                           // connexion normale
-                Json(Login(b, ["10.0.0.5", "1.1.1.1"])),                               // plusieurs IP
+                Json(Login(a, ["8.8.8.8"])),                                           // même IP -> cache
+                Json(Login(b, ["10.0.0.5", "1.1.1.1"])),                               // plusieurs IP -> la publique
+                Json(Login(b, ["192.168.1.20"])),                                      // IP privée seule
+                Json(Login(a, ["192.0.2.10"])),                                        // IP de l'exemple du PDF -> simulée
                 Json(Login(a, [])),                                                    // pas d'IP
                 Json(Login(a, ["n'importe quoi"])),                                    // IP invalide
                 Json(Login(b, ["8.8.8.8"], action: "Logout")),                         // déconnexion -> ignorée

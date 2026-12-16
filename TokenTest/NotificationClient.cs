@@ -12,12 +12,14 @@ public class NotificationClient
     private readonly HttpClient _http;
     private readonly TokenProvider _tokens;
     private readonly string _apiBase;
+    private readonly GeoLocator _geo;
 
-    public NotificationClient(HttpClient http, TokenProvider tokens, string apiBase)
+    public NotificationClient(HttpClient http, TokenProvider tokens, string apiBase, GeoLocator geo)
     {
         _http = http;
         _tokens = tokens;
         _apiBase = apiBase;
+        _geo = geo;
     }
 
     // 1. Créer le canal.
@@ -64,15 +66,15 @@ public class NotificationClient
             message.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
             if (!result.EndOfMessage) continue;
 
-            Show(message.ToString());
+            await ShowAsync(message.ToString());
             message.Clear();
         }
 
         Console.WriteLine("\nWebSocket fermée");
     }
 
-    // On analyse chaque message et on affiche le verdict.
-    private static void Show(string json)
+    // On analyse chaque message, on localise l'IP, et on affiche le verdict.
+    private async Task ShowAsync(string json)
     {
         var r = EventParser.Parse(json);
         var time = $"{DateTime.Now:HH:mm:ss}";
@@ -81,7 +83,11 @@ public class NotificationClient
         {
             case Verdict.Kept:
                 var e = r.Event!;
-                Console.WriteLine($"{time}  [OK] {e.AgentName ?? e.AgentId} connecté depuis {e.Ip ?? "IP inconnue"} (événement {e.EventId[..8]})");
+                Console.WriteLine($"{time}  [OK] {e.AgentName ?? e.AgentId} connecté depuis {e.Ip ?? "IP inconnue"}");
+                var geo = await _geo.LocateAsync(e.Ip);
+                Console.WriteLine(geo == null
+                    ? "     lieu : localisation inconnue"
+                    : $"     lieu : {geo.City}, {geo.Region}, {geo.Country} ({geo.Latitude}, {geo.Longitude})");
                 break;
             case Verdict.Ignored:
                 Console.WriteLine($"{time}  [IGNORE] ignoré : {r.Reason}");
