@@ -12,14 +12,12 @@ public class NotificationClient
     private readonly HttpClient _http;
     private readonly TokenProvider _tokens;
     private readonly string _apiBase;
-    private readonly GeoLocator _geo;
 
-    public NotificationClient(HttpClient http, TokenProvider tokens, string apiBase, GeoLocator geo)
+    public NotificationClient(HttpClient http, TokenProvider tokens, string apiBase)
     {
         _http = http;
         _tokens = tokens;
         _apiBase = apiBase;
-        _geo = geo;
     }
 
     // 1. Créer le canal.
@@ -66,40 +64,22 @@ public class NotificationClient
             message.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
             if (!result.EndOfMessage) continue;
 
-            await ShowAsync(message.ToString());
+            Show(message.ToString());
             message.Clear();
         }
 
         Console.WriteLine("\nWebSocket fermée");
     }
 
-    // On analyse chaque message, on localise l'IP, et on affiche le verdict.
-    private async Task ShowAsync(string json)
+    // On distingue les heartbeats des vrais événements (le traitement viendra à l'étape 4).
+    private static void Show(string json)
     {
-        var r = EventParser.Parse(json);
-        var time = $"{DateTime.Now:HH:mm:ss}";
-
-        switch (r.Verdict)
-        {
-            case Verdict.Kept:
-                var e = r.Event!;
-                Console.WriteLine($"{time}  [OK] {e.AgentName ?? e.AgentId} connecté depuis {e.Ip ?? "IP inconnue"}");
-                var geo = await _geo.LocateAsync(e.Ip);
-                Console.WriteLine(geo == null
-                    ? "     lieu : localisation inconnue"
-                    : $"     lieu : {geo.City}, {geo.Region}, {geo.Country} ({geo.Latitude}, {geo.Longitude})");
-
-                // On enregistre, sauf si l'événement est déjà en base.
-                var saved = await LoginStore.SaveAsync(e, geo);
-                Console.WriteLine(saved ? "     [BASE] enregistré" : $"     [DOUBLON] doublon ignoré ({e.EventId[..8]})");
-                break;
-            case Verdict.Ignored:
-                Console.WriteLine($"{time}  [IGNORE] ignoré : {r.Reason}");
-                break;
-            case Verdict.Invalid:
-                Console.WriteLine($"{time}  [REJET] rejeté : {r.Reason}");
-                break;
-        }
+        if (json.Contains("WebSocket Heartbeat"))
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss}  [HEARTBEAT] heartbeat");
+        else if (json.Contains("v2.audits.entitytype.AuthUser"))
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss}  [EVENEMENT] ÉVÉNEMENT : {json}");
+        else
+            Console.WriteLine($"{DateTime.Now:HH:mm:ss}  · autre : {json}");
     }
 
     // Requête avec le jeton Bearer déjà mis.

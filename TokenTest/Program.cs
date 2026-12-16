@@ -27,6 +27,19 @@ else
 var users = new UsersClient(http, tokens, apiBase);
 var all = await users.GetAllAsync(pageSize: 3);
 
-Console.WriteLine($"\n{all.Count} utilisateurs au total :");
-foreach (var u in all)
-    Console.WriteLine($"  {u.Id,-5} {u.Name,-15} {u.Email}");
+Console.WriteLine($"{all.Count} utilisateurs trouvés\n");
+
+// Étape 3 : on surveille les 2 premiers agents pendant 12 secondes.
+var monitored = all.Take(2).Select(u => u.Id).ToArray();
+using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+
+// En mode démo, on démarre le faux serveur WebSocket en parallèle.
+var fakeServer = apiBase == "https://fake" ? FakeWebSocketServer.RunAsync(monitored, stop.Token) : Task.CompletedTask;
+
+var notifications = new NotificationClient(http, tokens, apiBase);
+var channel = await notifications.CreateChannelAsync();
+Console.WriteLine($"Canal créé : {channel.Id}");
+
+await notifications.SubscribeAsync(channel.Id, monitored);
+await notifications.ListenAsync(channel.ConnectUri, stop.Token);
+await fakeServer;

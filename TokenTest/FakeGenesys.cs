@@ -49,6 +49,14 @@ public class FakeGenesys : HttpMessageHandler
             return Json(new { entities, pageNumber, pageSize, total = Users.Length, pageCount });
         }
 
+        // Création d'un canal : on renvoie l'adresse du faux serveur WebSocket.
+        if (path == "/api/v2/notifications/channels")
+            return Json(new { id = "canal-demo", connectUri = FakeWebSocketServer.Url });
+
+        // Abonnement : on accepte simplement.
+        if (path.EndsWith("/subscriptions"))
+            return Json(new { entities = Array.Empty<object>() });
+
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
     }
 

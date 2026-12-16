@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 
 // Un faux serveur WebSocket local, qui imite celui de Genesys.
-// Chaque seconde, il envoie un message différent pour tester tous les cas.
+// Il envoie un heartbeat toutes les 2 s, et un faux événement de connexion toutes les 3 s.
 public static class FakeWebSocketServer
 {
     public const string Url = "ws://localhost:5099/";
@@ -21,58 +21,36 @@ public static class FakeWebSocketServer
             var context = await listener.GetContextAsync().WaitAsync(stop);
             var ws = (await context.AcceptWebSocketAsync(null)).WebSocket;
 
-            var a = userIds[0];
-            var b = userIds[^1];
-
-            // Un événement qu'on enverra deux fois, pour tester les doublons.
-            var twice = Json(Login(b, ["8.8.4.4"]));
-
-            // La liste des scénarios, envoyés l'un après l'autre.
-            string[] scenarios =
-            [
-                Json(new { topicName = "channel.metadata", eventBody = new { message = "WebSocket Heartbeat" } }),
-                twice,                                                                 // 1re fois
-                twice,                                                                 // 2e fois -> doublon
-                Json(Login(a, ["8.8.8.8"])),                                           // connexion normale
-                Json(Login(a, ["8.8.8.8"])),                                           // même IP -> cache
-                Json(Login(b, ["10.0.0.5", "1.1.1.1"])),                               // plusieurs IP -> la publique
-                Json(Login(b, ["192.168.1.20"])),                                      // IP privée seule
-                Json(Login(a, ["192.0.2.10"])),                                        // IP de l'exemple du PDF -> simulée
-                Json(Login(a, [])),                                                    // pas d'IP
-                Json(Login(a, ["n'importe quoi"])),                                    // IP invalide
-                Json(Login(b, ["8.8.8.8"], action: "Logout")),                         // déconnexion -> ignorée
-                Json(Login(b, ["8.8.8.8"], code: "USER_AUTH_FAILURE")),                // échec -> ignoré
-                """{ "topicName": "v2.audits.entitytype.AuthUser", "eventBody": { """, // JSON cassé
-                Json(new { topicName = $"v2.audits.entitytype.AuthUser.entityid.{a}" }), // pas d'eventBody
-            ];
-
-            foreach (var s in scenarios)
+            for (var tick = 1; !stop.IsCancellationRequested; tick++)
             {
                 await Task.Delay(1000, stop);
-                await ws.SendAsync(Encoding.UTF8.GetBytes(s), WebSocketMessageType.Text, true, CancellationToken.None);
-            }
 
-            await Task.Delay(Timeout.Infinite, stop);
+                if (tick % 2 == 0)
+                    await Send(ws, new { topicName = "channel.metadata", eventBody = new { message = "WebSocket Heartbeat" } });
+
+                if (tick % 3 == 0)
+                    await Send(ws, FakeLogin(userIds[tick / 3 % userIds.Length]));
+            }
         }
         catch (OperationCanceledException) { }
         finally { listener.Stop(); }
     }
 
-    // Un événement de connexion, comme ceux de Genesys.
-    private static object Login(string userId, string[] ips, string action = "Authenticate", string code = "USER_AUTH_SUCCESS") => new
+    // Un événement d'authentification réussie, comme ceux de Genesys.
+    private static object FakeLogin(string userId) => new
     {
         topicName = $"v2.audits.entitytype.AuthUser.entityid.{userId}",
         eventBody = new
         {
             id = Guid.NewGuid().ToString(),
             userId,
-            remoteIp = ips,
+            remoteIp = new[] { "8.8.8.8" },
             eventTime = DateTime.UtcNow.ToString("O"),
-            action,
-            message = new { localizableMessageCode = code },
-            entity = new { id = userId, name = $"{userId}@example.com" },
+            action = "Authenticate",
+            message = new { localizableMessageCode = "USER_AUTH_SUCCESS" },
         },
     };
 
-    private static string Json(object o) => JsonSerializer.Serialize(o);
+    private static Task Send(WebSocket ws, object body) =>
+        ws.SendAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(body)), WebSocketMessageType.Text, true, CancellationToken.None);
 }
