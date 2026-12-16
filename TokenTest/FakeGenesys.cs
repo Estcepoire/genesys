@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 
 // Un faux Genesys pour tester sans vrais identifiants.
 public class FakeGenesys : HttpMessageHandler
@@ -7,14 +8,54 @@ public class FakeGenesys : HttpMessageHandler
     // Compte les jetons donnés, pour les numéroter.
     private int _count;
 
-    // Répond à chaque demande avec un nouveau jeton valable 5 secondes.
+    // 7 faux agents.
+    private static readonly object[] Users =
+    [
+        new { id = "u1", name = "Alice Rakoto", email = "alice@example.com" },
+        new { id = "u2", name = "Bob Randria", email = "bob@example.com" },
+        new { id = "u3", name = "Chloé Martin", email = "chloe@example.com" },
+        new { id = "u4", name = "David Rabe", email = "david@example.com" },
+        new { id = "u5", name = "Emma Dupont", email = "emma@example.com" },
+        new { id = "u6", name = "Fara Andry", email = "fara@example.com" },
+        new { id = "u7", name = "Gilles Noël", email = "gilles@example.com" },
+    ];
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        _count++;
-        var json = $$"""{"access_token":"jeton-n°{{_count}}","token_type":"bearer","expires_in":5}""";
-        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        var path = request.RequestUri!.AbsolutePath;
+
+        // Demande de jeton : on en donne un nouveau, valable 5 secondes.
+        if (path == "/oauth/token")
         {
-            Content = new StringContent(json, Encoding.UTF8, "application/json")
-        });
+            _count++;
+            return Json(new { access_token = $"jeton-n°{_count}", token_type = "bearer", expires_in = 5 });
+        }
+
+        // Liste des utilisateurs : il faut un jeton "Bearer", sinon 401.
+        if (path == "/api/v2/users")
+        {
+            if (request.Headers.Authorization?.Scheme != "Bearer")
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+
+            // On lit pageSize et pageNumber dans l'URL.
+            var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query);
+            var pageSize = int.Parse(query["pageSize"] ?? "25");
+            var pageNumber = int.Parse(query["pageNumber"] ?? "1");
+
+            // On découpe la liste pour ne renvoyer que la page demandée.
+            var pageCount = (int)Math.Ceiling(Users.Length / (double)pageSize);
+            var entities = Users.Skip((pageNumber - 1) * pageSize).Take(pageSize);
+
+            return Json(new { entities, pageNumber, pageSize, total = Users.Length, pageCount });
+        }
+
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
     }
+
+    // Petite aide pour répondre en JSON.
+    private static Task<HttpResponseMessage> Json(object body) =>
+        Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json")
+        });
 }

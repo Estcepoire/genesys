@@ -2,30 +2,31 @@
 var clientId = Environment.GetEnvironmentVariable("GENESYS_CLIENT_ID");
 var secret = Environment.GetEnvironmentVariable("GENESYS_SECRET");
 
+HttpClient http;
 TokenProvider tokens;
+string apiBase;
 
 if (string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(secret))
 {
     // Pas d'identifiants ? On teste avec le faux serveur.
-    Console.WriteLine("Mode DÉMO (faux serveur, jetons valables 5 s)\n");
-    tokens = new TokenProvider(new HttpClient(new FakeGenesys()), "https://fake/oauth/token",
-        "demo", "demo", margin: TimeSpan.FromSeconds(1));
+    Console.WriteLine("Mode DÉMO (faux serveur)\n");
+    http = new HttpClient(new FakeGenesys());
+    tokens = new TokenProvider(http, "https://fake/oauth/token", "demo", "demo", TimeSpan.FromSeconds(1));
+    apiBase = "https://fake";
 }
 else
 {
     // Identifiants présents : on parle au vrai Genesys.
     Console.WriteLine("Mode RÉEL (Genesys Cloud euw2)\n");
-    tokens = new TokenProvider(new HttpClient(), "https://login.euw2.pure.cloud/oauth/token",
-        clientId, secret, margin: TimeSpan.FromSeconds(60));
+    http = new HttpClient();
+    tokens = new TokenProvider(http, "https://login.euw2.pure.cloud/oauth/token", clientId, secret, TimeSpan.FromSeconds(60));
+    apiBase = "https://api.euw2.pure.cloud";
 }
 
-// On fait comme si on appelait l'API 8 fois, une fois par seconde.
-for (var i = 1; i <= 8; i++)
-{
-    Console.WriteLine($"Appel API n°{i} à {DateTime.Now:HH:mm:ss}");
-    var token = await tokens.GetTokenAsync();
+// Étape 2 : tous les utilisateurs, par pages de 3 (petit, pour bien voir la pagination).
+var users = new UsersClient(http, tokens, apiBase);
+var all = await users.GetAllAsync(pageSize: 3);
 
-    // On n'affiche que le début du jeton, pas besoin de plus.
-    Console.WriteLine($"  jeton utilisé : {token[..Math.Min(12, token.Length)]}…\n");
-    await Task.Delay(1000);
-}
+Console.WriteLine($"\n{all.Count} utilisateurs au total :");
+foreach (var u in all)
+    Console.WriteLine($"  {u.Id,-5} {u.Name,-15} {u.Email}");
