@@ -1,0 +1,56 @@
+using Microsoft.EntityFrameworkCore;
+
+// Enregistre les connexions, sans jamais créer de doublon.
+public static class LoginStore
+{
+    // Renvoie true si enregistré, false si c'était un doublon.
+    public static async Task<bool> SaveAsync(LoginEvent e, GeoLocation? geo)
+    {
+        await using var db = new AppDb();
+
+        // 1re protection : on regarde si l'événement est déjà là.
+        if (await db.Logins.AnyAsync(l => l.EventId == e.EventId))
+            return false;
+
+        db.Logins.Add(new LoginRecord
+        {
+            EventId = e.EventId,
+            AgentId = e.AgentId,
+            AgentName = e.AgentName,
+            Email = e.AgentName != null && e.AgentName.Contains('@') ? e.AgentName : null,
+            IpAddress = e.Ip,
+            Country = geo?.Country,
+            Region = geo?.Region,
+            City = geo?.City,
+            Latitude = geo?.Latitude,
+            Longitude = geo?.Longitude,
+            LoginDateTime = e.LoginTime,
+            CreatedAt = DateTime.UtcNow,
+        });
+
+        try
+        {
+            await db.SaveChangesAsync();
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            // 2e protection : si deux copies arrivent en même temps,
+            // l'index unique refuse la seconde.
+            return false;
+        }
+    }
+
+    // Les dernières connexions, de la plus récente à la plus ancienne.
+    public static async Task<List<LoginRecord>> LatestAsync(int count)
+    {
+        await using var db = new AppDb();
+        return await db.Logins.OrderByDescending(l => l.LoginDateTime).Take(count).ToListAsync();
+    }
+
+    public static async Task<int> CountAsync()
+    {
+        await using var db = new AppDb();
+        return await db.Logins.CountAsync();
+    }
+}

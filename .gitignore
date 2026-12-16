@@ -1,0 +1,8 @@
+# Fichiers générés par la compilation .NET
+bin/
+obj/
+
+# Base de données locale et éditeurs
+*.db
+.vs/
+.idea/
