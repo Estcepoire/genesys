@@ -14,6 +14,9 @@ public class NotificationClient
     private readonly string _apiBase;
     private readonly GeoLocator _geo;
 
+    // Appelé après chaque connexion enregistrée (pour prévenir le tableau de bord).
+    public Func<Task>? OnSaved { get; set; }
+
     public NotificationClient(HttpClient http, TokenProvider tokens, string apiBase, GeoLocator geo)
     {
         _http = http;
@@ -92,6 +95,7 @@ public class NotificationClient
                 // On enregistre, sauf si l'événement est déjà en base.
                 var saved = await LoginStore.SaveAsync(e, geo);
                 Console.WriteLine(saved ? "     [BASE] enregistré" : $"     [DOUBLON] doublon ignoré ({e.EventId[..8]})");
+                if (saved && OnSaved != null) await OnSaved();
                 break;
             case Verdict.Ignored:
                 Console.WriteLine($"{time}  [IGNORE] ignoré : {r.Reason}");

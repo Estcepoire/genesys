@@ -52,7 +52,15 @@ public static class FakeWebSocketServer
                 await ws.SendAsync(Encoding.UTF8.GetBytes(s), WebSocketMessageType.Text, true, CancellationToken.None);
             }
 
-            await Task.Delay(Timeout.Infinite, stop);
+            // Ensuite, une connexion au hasard toutes les 8 secondes.
+            string[] ips = ["8.8.8.8", "1.1.1.1", "192.0.2.10", "192.0.2.11", "192.0.2.12", "192.0.2.13"];
+            while (!stop.IsCancellationRequested)
+            {
+                await Task.Delay(8000, stop);
+                var who = userIds[Random.Shared.Next(userIds.Length)];
+                var ip = ips[Random.Shared.Next(ips.Length)];
+                await ws.SendAsync(Encoding.UTF8.GetBytes(Json(Login(who, [ip]))), WebSocketMessageType.Text, true, CancellationToken.None);
+            }
         }
         catch (OperationCanceledException) { }
         finally { listener.Stop(); }

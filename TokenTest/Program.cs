@@ -1,60 +1,57 @@
 ﻿using Microsoft.EntityFrameworkCore;
 
+var builder = WebApplication.CreateBuilder(args);
+
+// SignalR pour pousser les mises à jour vers la page.
+builder.Services.AddSignalR();
+
+// Le Monitor est créé une seule fois, et démarré en arrière-plan.
+builder.Services.AddSingleton<Monitor>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Monitor>());
+
+var app = builder.Build();
+
 // Crée la base ou la met à jour (migrations) avant tout.
 await using (var db = new AppDb())
     await db.Database.MigrateAsync();
 
-Console.WriteLine($"Base : {await LoginStore.CountAsync()} connexion(s) déjà enregistrée(s)\n");
+// La page web (wwwroot/index.html).
+app.UseDefaultFiles();
+app.UseStaticFiles();
 
-// On récupère les identifiants depuis le terminal, jamais depuis le code.
-var clientId = Environment.GetEnvironmentVariable("GENESYS_CLIENT_ID");
-var secret = Environment.GetEnvironmentVariable("GENESYS_SECRET");
-
-HttpClient http;
-TokenProvider tokens;
-string apiBase;
-
-if (string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(secret))
+// Le résumé pour le tableau de bord.
+app.MapGet("/api/dashboard", async (Monitor monitor) =>
 {
-    // Pas d'identifiants ? On teste avec le faux serveur.
-    Console.WriteLine("Mode DÉMO (faux serveur)\n");
-    http = new HttpClient(new FakeGenesys());
-    tokens = new TokenProvider(http, "https://fake/oauth/token", "demo", "demo", TimeSpan.FromSeconds(1));
-    apiBase = "https://fake";
-}
-else
-{
-    // Identifiants présents : on parle au vrai Genesys.
-    Console.WriteLine("Mode RÉEL (Genesys Cloud euw2)\n");
-    http = new HttpClient();
-    tokens = new TokenProvider(http, "https://login.euw2.pure.cloud/oauth/token", clientId, secret, TimeSpan.FromSeconds(60));
-    apiBase = "https://api.euw2.pure.cloud";
-}
+    await using var db = new AppDb();
+    var ids = monitor.Agents.Select(a => a.Id).ToList();
 
-// Étape 2 : tous les utilisateurs, par pages de 3 (petit, pour bien voir la pagination).
-var users = new UsersClient(http, tokens, apiBase);
-var all = await users.GetAllAsync(pageSize: 3);
+    // La dernière connexion de chaque agent surveillé.
+    var logins = await db.Logins.Where(l => ids.Contains(l.AgentId)).ToListAsync();
+    var last = logins.GroupBy(l => l.AgentId).ToDictionary(g => g.Key, g => g.MaxBy(l => l.LoginDateTime)!);
 
-Console.WriteLine($"{all.Count} utilisateurs trouvés\n");
+    var agents = monitor.Agents.Select(a =>
+    {
+        last.TryGetValue(a.Id, out var l);
+        return new
+        {
+            a.Id, a.Name, a.Email,
+            Ip = l?.IpAddress,
+            l?.Country,
+            l?.City,
+            // SQLite perd le fuseau : on rappelle que la date est en UTC.
+            LoginTime = l == null ? (DateTime?)null : DateTime.SpecifyKind(l.LoginDateTime, DateTimeKind.Utc),
+        };
+    }).ToList();
 
-// Étape 3 : on surveille les 2 premiers agents pendant 17 secondes.
-var monitored = all.Take(2).Select(u => u.Id).ToArray();
-using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(17));
+    return new
+    {
+        Total = agents.Count,
+        WithLocation = agents.Count(a => a.Country != null),
+        monitor.Status,
+        Agents = agents,
+    };
+});
 
-// En mode démo, on démarre le faux serveur WebSocket en parallèle.
-var fakeServer = apiBase == "https://fake" ? FakeWebSocketServer.RunAsync(monitored, stop.Token) : Task.CompletedTask;
+app.MapHub<DashboardHub>("/hub");
 
-// Le géolocaliseur utilise un HttpClient normal : ipapi.co est un vrai service.
-var geo = new GeoLocator(new HttpClient());
-var notifications = new NotificationClient(http, tokens, apiBase, geo);
-var channel = await notifications.CreateChannelAsync();
-Console.WriteLine($"Canal créé : {channel.Id}");
-
-await notifications.SubscribeAsync(channel.Id, monitored);
-await notifications.ListenAsync(channel.ConnectUri, stop.Token);
-await fakeServer;
-
-// Étape 6 : l'historique en base, de la plus récente à la plus ancienne.
-Console.WriteLine($"\nHistorique ({await LoginStore.CountAsync()} connexions en base), 5 dernières :");
-foreach (var l in await LoginStore.LatestAsync(5))
-    Console.WriteLine($"  {l.LoginDateTime.ToLocalTime():HH:mm:ss}  {l.AgentId,-3} {l.IpAddress ?? "—",-13} {l.City ?? "inconnue"}");
+app.Run();

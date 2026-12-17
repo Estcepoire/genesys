@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suivi des connexions agents</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #1f2430; }
+    header { background: #fff; padding: 16px 24px; border-bottom: 1px solid #e3e5e9; }
+    main { max-width: 1000px; margin: 24px auto; padding: 0 16px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    .card { background: #fff; border: 1px solid #e3e5e9; border-radius: 8px; padding: 16px; }
+    .card span { color: #6b7280; font-size: 14px; }
+    .card b { display: block; font-size: 26px; margin-top: 4px; }
+    .ok { color: #15803d; } .ko { color: #b91c1c; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e3e5e9; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #e3e5e9; font-size: 14px; }
+    th { background: #f5f6f8; color: #6b7280; }
+    .unknown { color: #9ca3af; }
+  </style>
+</head>
+<body>
+  <header><strong>Suivi des connexions agents</strong></header>
+  <main>
+    <div class="cards">
+      <div class="card"><span>Agents surveillés</span><b id="total">-</b></div>
+      <div class="card"><span>Localisation détectée</span><b id="located">-</b></div>
+      <div class="card"><span>Service de notifications</span><b id="status">-</b></div>
+    </div>
+
+    <table>
+      <thead>
+        <tr><th>Agent</th><th>Email</th><th>Dernière IP</th><th>Pays / ville</th><th>Dernière connexion</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
+  <script>
+    // Affiche un texte en évitant d'injecter du HTML.
+    const text = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+    function showStatus(status) {
+      const el = document.getElementById('status');
+      el.textContent = status;
+      el.className = status === 'Connecté' ? 'ok' : 'ko';
+    }
+
+    // Recharge le résumé depuis l'API et redessine la page.
+    async function load() {
+      const d = await (await fetch('/api/dashboard')).json();
+
+      document.getElementById('total').textContent = d.total;
+      document.getElementById('located').textContent = d.withLocation;
+      showStatus(d.status);
+
+      document.getElementById('rows').innerHTML = d.agents.map(a => `
+        <tr>
+          <td>${text(a.name)}</td>
+          <td>${text(a.email)}</td>
+          <td>${text(a.ip ?? '-')}</td>
+          <td class="${a.country ? '' : 'unknown'}">${a.country ? text(`${a.city ?? ''}, ${a.country}`) : 'Inconnue'}</td>
+          <td>${a.loginTime ? new Date(a.loginTime).toLocaleString('fr-FR') : '-'}</td>
+        </tr>`).join('');
+    }
+
+    // SignalR : le serveur nous prévient, on n'a jamais besoin de F5.
+    const hub = new signalR.HubConnectionBuilder().withUrl('/hub').withAutomaticReconnect().build();
+    hub.on('LoginSaved', load);
+    hub.on('StatusChanged', showStatus);
+    hub.start().then(load);
+  </script>
+</body>
+</html>
