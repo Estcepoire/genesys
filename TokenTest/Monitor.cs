@@ -3,9 +3,15 @@ using Microsoft.AspNetCore.SignalR;
 // Le canal SignalR vers les navigateurs (le serveur parle, la page écoute).
 public class DashboardHub : Hub;
 
-// Tourne en arrière-plan : fait les étapes 2 à 6 en continu.
+// Tourne en arrière-plan : écoute Genesys en continu et se reconnecte tout seul.
 public class Monitor : BackgroundService
 {
+    // Un canal Genesys expire après 24 h : on en recrée un avant.
+    private static readonly TimeSpan ChannelLifetime = TimeSpan.FromHours(23);
+
+    // Attente maximale entre deux tentatives de reconnexion.
+    private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(1);
+
     private readonly IHubContext<DashboardHub> _hub;
 
     // Les agents surveillés et l'état de la connexion, lus par l'API.
@@ -27,25 +33,54 @@ public class Monitor : BackgroundService
             : new TokenProvider(http, "https://login.euw2.pure.cloud/oauth/token", clientId!, secret!, TimeSpan.FromSeconds(60));
         var apiBase = demo ? "https://fake" : "https://api.euw2.pure.cloud";
 
-        // Pour l'instant, on surveille les 2 premiers agents.
-        var all = await new UsersClient(http, tokens, apiBase).GetAllAsync(pageSize: 25);
-        Agents = all.Take(2).ToList();
-        var ids = Agents.Select(a => a.Id).ToArray();
-
-        var fakeServer = demo ? FakeWebSocketServer.RunAsync(ids, stop) : Task.CompletedTask;
+        // Genesys envoie un heartbeat toutes les 30 s ; le faux serveur toutes les 4 s.
+        var silenceLimit = demo ? TimeSpan.FromSeconds(12) : TimeSpan.FromSeconds(90);
 
         var notifications = new NotificationClient(http, tokens, apiBase, new GeoLocator(new HttpClient()));
-
-        // Après chaque enregistrement, on prévient tous les navigateurs ouverts.
         notifications.OnSaved = () => _hub.Clients.All.SendAsync("LoginSaved");
 
-        await SetStatus("Connexion");
-        var channel = await notifications.CreateChannelAsync();
-        await notifications.SubscribeAsync(channel.Id, ids);
+        Task fakeServer = Task.CompletedTask;
+        var failures = 0;
 
-        await SetStatus("Connecté");
-        await notifications.ListenAsync(channel.ConnectUri, stop);
-        await SetStatus("Déconnecté");
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                await SetStatus(failures == 0 ? "Connexion" : "Reconnexion");
+
+                // La liste des agents (une fois, au premier passage réussi).
+                if (Agents.Count == 0)
+                {
+                    var all = await new UsersClient(http, tokens, apiBase).GetAllAsync(pageSize: 25);
+                    Agents = all.Take(2).ToList();
+                    if (demo) fakeServer = FakeWebSocketServer.RunAsync(Agents.Select(a => a.Id).ToArray(), stop);
+                }
+
+                // À chaque (re)connexion : nouveau canal, abonnements, puis écoute.
+                var channel = await notifications.CreateChannelAsync();
+                await notifications.SubscribeAsync(channel.Id, Agents.Select(a => a.Id));
+                await SetStatus("Connecté");
+                failures = 0;
+
+                // On arrête cette session avant l'expiration du canal.
+                using var session = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                session.CancelAfter(ChannelLifetime);
+                await notifications.ListenAsync(channel.ConnectUri, silenceLimit, session.Token);
+
+                if (!stop.IsCancellationRequested)
+                    Console.WriteLine("[INFO] canal bientôt expiré, on en crée un nouveau");
+            }
+            catch (Exception ex) when (!stop.IsCancellationRequested)
+            {
+                // Toute panne temporaire : on attend un peu, puis on recommence.
+                failures++;
+                var wait = TimeSpan.FromSeconds(Math.Min(Math.Pow(2, failures), MaxWait.TotalSeconds));
+                Console.WriteLine($"[PANNE] {ex.GetType().Name} : {ex.Message}. Nouvel essai dans {wait.TotalSeconds} s");
+
+                await SetStatus("Déconnecté");
+                try { await Task.Delay(wait, stop); } catch (OperationCanceledException) { break; }
+            }
+        }
 
         await fakeServer;
     }

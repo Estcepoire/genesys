@@ -28,9 +28,7 @@ public class NotificationClient
     // 1. Créer le canal.
     public async Task<Channel> CreateChannelAsync()
     {
-        var request = await NewRequest(HttpMethod.Post, "/api/v2/notifications/channels");
-        var response = await _http.SendAsync(request);
-        response.EnsureSuccessStatusCode();
+        var response = await SendAsync(HttpMethod.Post, "/api/v2/notifications/channels", null);
         return (await response.Content.ReadFromJsonAsync<Channel>())!;
     }
 
@@ -39,16 +37,14 @@ public class NotificationClient
     {
         var topics = userIds.Select(id => new { id = $"v2.audits.entitytype.AuthUser.entityid.{id}" }).ToList();
 
-        var request = await NewRequest(HttpMethod.Post, $"/api/v2/notifications/channels/{channelId}/subscriptions");
-        request.Content = JsonContent.Create(topics);
-
-        var response = await _http.SendAsync(request);
-        response.EnsureSuccessStatusCode();
+        await SendAsync(HttpMethod.Post, $"/api/v2/notifications/channels/{channelId}/subscriptions", topics);
         Console.WriteLine($"Abonné à {topics.Count} agent(s)");
     }
 
-    // 3. Ouvrir la WebSocket et afficher chaque message reçu.
-    public async Task ListenAsync(string connectUri, CancellationToken stop)
+    // 3. Ouvrir la WebSocket et traiter chaque message.
+    // Se termine normalement seulement si "stop" est demandé ; sinon lève une erreur
+    // (coupure, silence trop long...) pour que le Monitor se reconnecte.
+    public async Task ListenAsync(string connectUri, TimeSpan silenceLimit, CancellationToken stop)
     {
         using var ws = new ClientWebSocket();
         await ws.ConnectAsync(new Uri(connectUri), stop);
@@ -57,23 +53,37 @@ public class NotificationClient
         var buffer = new byte[16 * 1024];
         var message = new StringBuilder();
 
-        while (ws.State == WebSocketState.Open && !stop.IsCancellationRequested)
+        while (!stop.IsCancellationRequested)
         {
-            WebSocketReceiveResult result;
-            try { result = await ws.ReceiveAsync(buffer, stop); }
-            catch (OperationCanceledException) { break; }
+            // Si rien n'arrive (pas même un heartbeat) pendant "silenceLimit", la connexion est morte.
+            using var silence = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            silence.CancelAfter(silenceLimit);
 
-            if (result.MessageType == WebSocketMessageType.Close) break;
+            WebSocketReceiveResult result;
+            try { result = await ws.ReceiveAsync(buffer, silence.Token); }
+            catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+            {
+                throw new TimeoutException($"aucun message depuis {silenceLimit.TotalSeconds} s");
+            }
+
+            if (result.MessageType == WebSocketMessageType.Close)
+                throw new WebSocketException("fermée par le serveur");
 
             // Un message peut arriver en plusieurs morceaux : on les recolle.
             message.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
             if (!result.EndOfMessage) continue;
 
-            await ShowAsync(message.ToString());
+            var json = message.ToString();
             message.Clear();
-        }
 
-        Console.WriteLine("\nWebSocket fermée");
+            // Genesys prévient avant de fermer : on n'attend pas, on se reconnecte.
+            if (json.Contains("v2.system.socket_closing"))
+                throw new WebSocketException("fermeture annoncée par Genesys");
+
+            // Un message qui pose problème ne doit pas couper toute l'écoute.
+            try { await ShowAsync(json); }
+            catch (Exception ex) { Console.WriteLine($"[ERREUR] traitement d'un message : {ex.Message}"); }
+        }
     }
 
     // On analyse chaque message, on localise l'IP, et on affiche le verdict.
@@ -106,11 +116,24 @@ public class NotificationClient
         }
     }
 
-    // Requête avec le jeton Bearer déjà mis.
-    private async Task<HttpRequestMessage> NewRequest(HttpMethod method, string path)
+    // Envoie une requête avec le jeton ; si 401, prend un jeton neuf et réessaie une fois.
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body)
     {
-        var request = new HttpRequestMessage(method, _apiBase + path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _tokens.GetTokenAsync());
-        return request;
+        for (var essai = 1; ; essai++)
+        {
+            var request = new HttpRequestMessage(method, _apiBase + path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _tokens.GetTokenAsync());
+            if (body != null) request.Content = JsonContent.Create(body);
+
+            var response = await _http.SendAsync(request);
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized && essai == 1)
+            {
+                _tokens.Invalidate();
+                continue;
+            }
+
+            response.EnsureSuccessStatusCode();
+            return response;
+        }
     }
 }
