@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agents surveillés</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #1f2430; }
+    header { background: #fff; padding: 16px 24px; border-bottom: 1px solid #e3e5e9; }
+    main { max-width: 1100px; margin: 24px auto; padding: 0 16px; display: grid; grid-template-columns: 2fr 1fr; gap: 24px; }
+    @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+    h2 { margin-top: 0; font-size: 18px; }
+    .bar { display: flex; gap: 8px; margin-bottom: 12px; }
+    input[type=text] { flex: 1; padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; }
+    button { padding: 8px 12px; border: none; border-radius: 6px; background: #2557d6; color: #fff; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    button.link { background: none; color: #2557d6; padding: 0; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e3e5e9; }
+    th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #e3e5e9; font-size: 14px; }
+    th { background: #f5f6f8; color: #6b7280; }
+    .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; }
+    ul { list-style: none; padding: 0; margin: 0; background: #fff; border: 1px solid #e3e5e9; }
+    li { display: flex; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid #e3e5e9; font-size: 14px; }
+    small { color: #6b7280; } .error { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <header><strong>Suivi des connexions agents</strong> &nbsp; | &nbsp; <a href="index.html">Tableau de bord</a> &nbsp; <b>Agents</b></header>
+  <main>
+    <section>
+      <h2>Utilisateurs Genesys</h2>
+      <div class="bar">
+        <input type="text" id="search" placeholder="Rechercher par nom ou email...">
+        <button id="add" disabled>Surveiller (0)</button>
+      </div>
+      <p class="error" id="error"></p>
+      <table>
+        <thead><tr><th></th><th>Nom</th><th>Email</th><th>ID</th></tr></thead>
+        <tbody id="users"></tbody>
+      </table>
+      <div class="pager">
+        <button id="prev">Précédent</button>
+        <span id="pageInfo"></span>
+        <button id="next">Suivant</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Agents surveillés</h2>
+      <ul id="monitored"></ul>
+    </section>
+  </main>
+
+  <script>
+    // Affiche un texte en évitant d'injecter du HTML.
+    const text = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+    let page = 1, pageCount = 1, users = [], monitored = [];
+    const selected = new Map();   // les agents cochés, gardés d'une page à l'autre
+
+    // La liste des utilisateurs Genesys (page + recherche).
+    async function loadUsers() {
+      const search = document.getElementById('search').value;
+      const res = await fetch(`/api/users?page=${page}&search=${encodeURIComponent(search)}`);
+      if (!res.ok) {
+        document.getElementById('error').textContent = (await res.json()).detail ?? 'Erreur';
+        return;
+      }
+      document.getElementById('error').textContent = '';
+
+      const d = await res.json();
+      users = d.entities;
+      pageCount = Math.max(d.pageCount, 1);
+      document.getElementById('pageInfo').textContent = `Page ${d.pageNumber} / ${pageCount} (${d.total} utilisateurs)`;
+      document.getElementById('prev').disabled = page <= 1;
+      document.getElementById('next').disabled = page >= pageCount;
+      drawUsers();
+    }
+
+    function drawUsers() {
+      const ids = new Set(monitored.map(m => m.id));
+      document.getElementById('users').innerHTML = users.map(u => `
+        <tr>
+          <td><input type="checkbox" data-id="${text(u.id)}" ${ids.has(u.id) ? 'checked disabled' : ''} ${selected.has(u.id) ? 'checked' : ''}></td>
+          <td>${text(u.name)}</td>
+          <td>${text(u.email)}</td>
+          <td><small>${text(u.id)}</small></td>
+        </tr>`).join('');
+
+      document.querySelectorAll('#users input').forEach(box => box.onchange = () => {
+        const u = users.find(x => x.id === box.dataset.id);
+        box.checked ? selected.set(u.id, u) : selected.delete(u.id);
+        updateAddButton();
+      });
+    }
+
+    function updateAddButton() {
+      const btn = document.getElementById('add');
+      btn.textContent = `Surveiller (${selected.size})`;
+      btn.disabled = selected.size === 0;
+    }
+
+    // La liste des agents surveillés.
+    async function loadMonitored() {
+      monitored = await (await fetch('/api/agents')).json();
+      document.getElementById('monitored').innerHTML = monitored.length === 0
+        ? '<li><small>Aucun agent surveillé</small></li>'
+        : monitored.map(m => `
+          <li>
+            <span>${text(m.name)}<br><small>${text(m.email)}</small></span>
+            <button class="link" data-id="${text(m.id)}">Retirer</button>
+          </li>`).join('');
+
+      document.querySelectorAll('#monitored button').forEach(b => b.onclick = async () => {
+        await fetch(`/api/agents/${encodeURIComponent(b.dataset.id)}`, { method: 'DELETE' });
+        await loadMonitored();
+      });
+      drawUsers();
+    }
+
+    document.getElementById('add').onclick = async () => {
+      await fetch('/api/agents', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify([...selected.values()]),
+      });
+      selected.clear();
+      updateAddButton();
+      await loadMonitored();
+    };
+
+    document.getElementById('prev').onclick = () => { page--; loadUsers(); };
+    document.getElementById('next').onclick = () => { page++; loadUsers(); };
+
+    // Recherche : on attend que l'utilisateur arrête de taper (300 ms).
+    let timer;
+    document.getElementById('search').oninput = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { page = 1; loadUsers(); }, 300);
+    };
+
+    loadMonitored().then(loadUsers);
+  </script>
+</body>
+</html>

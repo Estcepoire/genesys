@@ -29,3 +29,15 @@ VALUES ('20261216135407_InitialCreate', '10.0.16');
 
 COMMIT;
 
+BEGIN TRANSACTION;
+CREATE TABLE "Agents" (
+    "Id" TEXT NOT NULL CONSTRAINT "PK_Agents" PRIMARY KEY,
+    "Name" TEXT NOT NULL,
+    "Email" TEXT NULL
+);
+
+INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+VALUES ('20261217173129_AddMonitoredAgents', '10.0.16');
+
+COMMIT;
+

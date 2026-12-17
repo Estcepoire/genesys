@@ -33,11 +33,11 @@ public class NotificationClient
     }
 
     // 2. S'abonner : un sujet par agent, tous sur le même canal.
-    public async Task SubscribeAsync(string channelId, IEnumerable<string> userIds)
+    // PUT remplace toute la liste : ajouter ET retirer un agent passent par là.
+    public async Task SetSubscriptionsAsync(string channelId, IEnumerable<string> userIds)
     {
         var topics = userIds.Select(id => new { id = $"v2.audits.entitytype.AuthUser.entityid.{id}" }).ToList();
-
-        await SendAsync(HttpMethod.Post, $"/api/v2/notifications/channels/{channelId}/subscriptions", topics);
+        await SendAsync(HttpMethod.Put, $"/api/v2/notifications/channels/{channelId}/subscriptions", topics);
         Console.WriteLine($"Abonné à {topics.Count} agent(s)");
     }
 

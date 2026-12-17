@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.SignalR;
 
 // Le canal SignalR vers les navigateurs (le serveur parle, la page écoute).
@@ -17,6 +18,13 @@ public class Monitor : BackgroundService
     // Les agents surveillés et l'état de la connexion, lus par l'API.
     public List<User> Agents { get; private set; } = [];
     public string Status { get; private set; } = "Démarrage";
+
+    // Pour la page "Agents" : chercher dans les utilisateurs Genesys.
+    public UsersClient? Users { get; private set; }
+
+    // Le canal en cours, pour changer les abonnements sans se reconnecter.
+    private NotificationClient? _notifications;
+    private string? _channelId;
 
     public Monitor(IHubContext<DashboardHub> hub) => _hub = hub;
 
@@ -38,8 +46,16 @@ public class Monitor : BackgroundService
 
         var notifications = new NotificationClient(http, tokens, apiBase, new GeoLocator(new HttpClient()));
         notifications.OnSaved = () => _hub.Clients.All.SendAsync("LoginSaved");
+        _notifications = notifications;
+        Users = new UsersClient(http, tokens, apiBase);
 
-        Task fakeServer = Task.CompletedTask;
+        // Les agents choisis sont en base : ils survivent au redémarrage.
+        Agents = await LoadAgentsAsync();
+
+        // En démo, le faux serveur envoie des connexions pour les agents surveillés du moment.
+        var fakeServer = demo
+            ? FakeWebSocketServer.RunAsync(() => Agents.Select(a => a.Id).ToArray(), stop)
+            : Task.CompletedTask;
         var failures = 0;
 
         while (!stop.IsCancellationRequested)
@@ -48,17 +64,10 @@ public class Monitor : BackgroundService
             {
                 await SetStatus(failures == 0 ? "Connexion" : "Reconnexion");
 
-                // La liste des agents (une fois, au premier passage réussi).
-                if (Agents.Count == 0)
-                {
-                    var all = await new UsersClient(http, tokens, apiBase).GetAllAsync(pageSize: 25);
-                    Agents = all.Take(2).ToList();
-                    if (demo) fakeServer = FakeWebSocketServer.RunAsync(Agents.Select(a => a.Id).ToArray(), stop);
-                }
-
                 // À chaque (re)connexion : nouveau canal, abonnements, puis écoute.
                 var channel = await notifications.CreateChannelAsync();
-                await notifications.SubscribeAsync(channel.Id, Agents.Select(a => a.Id));
+                _channelId = channel.Id;
+                await notifications.SetSubscriptionsAsync(channel.Id, Agents.Select(a => a.Id));
                 await SetStatus("Connecté");
                 failures = 0;
 
@@ -83,6 +92,24 @@ public class Monitor : BackgroundService
         }
 
         await fakeServer;
+    }
+
+    // Appelé quand l'administrateur ajoute ou retire un agent.
+    public async Task ReloadAgentsAsync()
+    {
+        Agents = await LoadAgentsAsync();
+
+        // Si on est connecté, on met à jour les abonnements tout de suite.
+        if (_notifications != null && _channelId != null && Status == "Connecté")
+            await _notifications.SetSubscriptionsAsync(_channelId, Agents.Select(a => a.Id));
+
+        await _hub.Clients.All.SendAsync("LoginSaved");
+    }
+
+    private static async Task<List<User>> LoadAgentsAsync()
+    {
+        await using var db = new AppDb();
+        return await db.Agents.OrderBy(a => a.Name).Select(a => new User(a.Id, a.Name, a.Email)).ToListAsync();
     }
 
     // Change l'état et prévient les navigateurs.

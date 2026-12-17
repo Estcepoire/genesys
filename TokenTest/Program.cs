@@ -52,6 +52,40 @@ app.MapGet("/api/dashboard", async (Monitor monitor) =>
     };
 });
 
+// Chercher dans les utilisateurs Genesys (page par page).
+app.MapGet("/api/users", async (Monitor monitor, int page = 1, string? search = null) =>
+{
+    if (monitor.Users == null) return Results.Problem("Pas encore prêt, réessayez dans un instant", statusCode: 503);
+    try { return Results.Ok(await monitor.Users.GetPageAsync(Math.Max(page, 1), 10, search)); }
+    catch (Exception ex) { return Results.Problem(ex.Message, statusCode: 502); }
+});
+
+// Les agents surveillés.
+app.MapGet("/api/agents", (Monitor monitor) => monitor.Agents);
+
+// Ajouter des agents à surveiller (ceux déjà présents sont ignorés).
+app.MapPost("/api/agents", async (List<User> users, Monitor monitor) =>
+{
+    await using var db = new AppDb();
+    var existing = await db.Agents.Select(a => a.Id).ToListAsync();
+
+    foreach (var u in users.Where(u => !existing.Contains(u.Id)).DistinctBy(u => u.Id))
+        db.Agents.Add(new MonitoredAgent { Id = u.Id, Name = u.Name, Email = u.Email });
+
+    await db.SaveChangesAsync();
+    await monitor.ReloadAgentsAsync();
+    return Results.NoContent();
+});
+
+// Arrêter de surveiller un agent (son historique est gardé).
+app.MapDelete("/api/agents/{id}", async (string id, Monitor monitor) =>
+{
+    await using var db = new AppDb();
+    await db.Agents.Where(a => a.Id == id).ExecuteDeleteAsync();
+    await monitor.ReloadAgentsAsync();
+    return Results.NoContent();
+});
+
 app.MapHub<DashboardHub>("/hub");
 
 app.Run();

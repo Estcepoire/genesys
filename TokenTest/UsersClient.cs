@@ -6,6 +6,9 @@ using System.Net.Http.Json;
 public record User(string Id, string Name, string? Email);
 public record UserPage(List<User> Entities, int PageNumber, int PageSize, int Total, int PageCount);
 
+// La recherche Genesys renvoie "results" au lieu de "entities".
+public record SearchPage(List<User>? Results, int PageNumber, int PageSize, int Total, int PageCount);
+
 // Récupère les utilisateurs Genesys, page par page.
 public class UsersClient
 {
@@ -20,9 +23,12 @@ public class UsersClient
         _apiBase = apiBase;
     }
 
-    // Une seule page.
-    public async Task<UserPage> GetPageAsync(int pageNumber, int pageSize)
+    // Une seule page, avec une recherche par nom ou email si "search" est rempli.
+    public async Task<UserPage> GetPageAsync(int pageNumber, int pageSize, string? search = null)
     {
+        if (!string.IsNullOrWhiteSpace(search))
+            return await SearchAsync(pageNumber, pageSize, search.Trim());
+
         var url = $"{_apiBase}/api/v2/users?pageSize={pageSize}&pageNumber={pageNumber}";
 
         // Deux essais : si le jeton est refusé (401), on en prend un neuf et on recommence.
@@ -46,6 +52,38 @@ public class UsersClient
                 throw new Exception($"Erreur Genesys : HTTP {(int)response.StatusCode}");
 
             return (await response.Content.ReadFromJsonAsync<UserPage>())!;
+        }
+
+        throw new Exception("Jeton toujours refusé après renouvellement");
+    }
+
+    // GET /users ne filtre pas par nom : on passe par POST /users/search.
+    private async Task<UserPage> SearchAsync(int pageNumber, int pageSize, string search)
+    {
+        var body = new
+        {
+            pageNumber,
+            pageSize,
+            query = new[] { new { type = "QUERY_STRING", fields = new[] { "name", "email" }, value = search } },
+        };
+
+        for (var essai = 1; essai <= 2; essai++)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, $"{_apiBase}/api/v2/users/search");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await _tokens.GetTokenAsync());
+            request.Content = JsonContent.Create(body);
+
+            var response = await _http.SendAsync(request);
+            if (response.StatusCode == HttpStatusCode.Unauthorized && essai == 1)
+            {
+                _tokens.Invalidate();
+                continue;
+            }
+            if (!response.IsSuccessStatusCode)
+                throw new Exception($"Erreur Genesys : HTTP {(int)response.StatusCode}");
+
+            var r = (await response.Content.ReadFromJsonAsync<SearchPage>())!;
+            return new UserPage(r.Results ?? [], r.PageNumber, r.PageSize, r.Total, r.PageCount);
         }
 
         throw new Exception("Jeton toujours refusé après renouvellement");

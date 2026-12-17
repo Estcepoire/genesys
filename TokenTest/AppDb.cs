@@ -18,10 +18,19 @@ public class LoginRecord
     public DateTime CreatedAt { get; set; }
 }
 
+// Un agent choisi par l'administrateur pour être surveillé.
+public class MonitoredAgent
+{
+    public required string Id { get; set; }
+    public required string Name { get; set; }
+    public string? Email { get; set; }
+}
+
 // La base de données (un simple fichier SQLite).
 public class AppDb : DbContext
 {
     public DbSet<LoginRecord> Logins => Set<LoginRecord>();
+    public DbSet<MonitoredAgent> Agents => Set<MonitoredAgent>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder options) =>
         options.UseSqlite("Data Source=logins.db");

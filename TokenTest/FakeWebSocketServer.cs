@@ -12,7 +12,7 @@ public static class FakeWebSocketServer
     // Coupe la connexion au bout de ce délai, pour tester la reconnexion.
     private static readonly TimeSpan DropAfter = TimeSpan.FromSeconds(30);
 
-    public static async Task RunAsync(string[] userIds, CancellationToken stop)
+    public static async Task RunAsync(Func<string[]> agents, CancellationToken stop)
     {
         var listener = new HttpListener();
         listener.Prefixes.Add("http://localhost:5099/");
@@ -27,10 +27,10 @@ public static class FakeWebSocketServer
                 var ws = (await context.AcceptWebSocketAsync(null)).WebSocket;
                 Console.WriteLine($"[FAUX SERVEUR] connexion n°{n} acceptée");
 
-                // Les scénarios de test seulement à la 1re connexion.
-                if (n == 1) await SendScenarios(ws, userIds, stop);
+                // Les scénarios de test seulement à la 1re connexion, et s'il y a des agents.
+                if (n == 1 && agents().Length > 0) await SendScenarios(ws, agents(), stop);
 
-                await SendRandomLogins(ws, userIds, stop);
+                await SendRandomLogins(ws, agents, stop);
 
                 // On coupe brutalement, comme une panne réseau.
                 Console.WriteLine("[FAUX SERVEUR] coupure volontaire de la connexion");
@@ -75,7 +75,7 @@ public static class FakeWebSocketServer
     }
 
     // Un heartbeat toutes les 4 s et une connexion au hasard toutes les 8 s, jusqu'à la coupure.
-    private static async Task SendRandomLogins(WebSocket ws, string[] userIds, CancellationToken stop)
+    private static async Task SendRandomLogins(WebSocket ws, Func<string[]> agents, CancellationToken stop)
     {
         string[] ips = ["8.8.8.8", "1.1.1.1", "192.0.2.10", "192.0.2.11", "192.0.2.12", "192.0.2.13"];
         var end = DateTime.UtcNow + DropAfter;
@@ -85,7 +85,9 @@ public static class FakeWebSocketServer
             await Task.Delay(4000, stop);
             await Send(ws, Heartbeat());
 
-            if (tick % 2 == 0)
+            // Seulement pour les agents surveillés à cet instant.
+            var userIds = agents();
+            if (tick % 2 == 0 && userIds.Length > 0)
             {
                 var who = userIds[Random.Shared.Next(userIds.Length)];
                 var ip = ips[Random.Shared.Next(ips.Length)];

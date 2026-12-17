@@ -69,6 +69,23 @@ namespace TokenTest.Migrations
 
                     b.ToTable("Logins");
                 });
+
+            modelBuilder.Entity("MonitoredAgent", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Email")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Agents");
+                });
 #pragma warning restore 612, 618
         }
     }
