@@ -15,6 +15,8 @@ la géolocalise et met à jour un tableau de bord.
 | Frontend | HTML + JavaScript (pages statiques servies par ASP.NET Core) |
 | Tests | xUnit |
 
+> Ce projet a été réalisé avec l'assistance d'une IA (Claude, d'Anthropic), utilisée étape par étape pour le développement.
+
 ---
 
 ## 1. Architecture
