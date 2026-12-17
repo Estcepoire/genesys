@@ -1,4 +1,10 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -9,15 +15,80 @@ builder.Services.AddSignalR();
 builder.Services.AddSingleton<Monitor>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Monitor>());
 
+// Connexion administrateur par cookie.
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(o =>
+    {
+        o.Cookie.HttpOnly = true;                              // illisible par JavaScript
+        o.Cookie.SecurePolicy = CookieSecurePolicy.Always;     // envoyé seulement en HTTPS
+        o.Cookie.SameSite = SameSiteMode.Strict;               // pas envoyé depuis un autre site
+        o.ExpireTimeSpan = TimeSpan.FromHours(8);
+        o.LoginPath = "/login.html";
+    });
+builder.Services.AddAuthorization();
+
+// Au plus 5 essais de connexion par minute et par adresse IP.
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = 429;
+    o.AddPolicy("login", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "?",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromMinutes(1) }));
+});
+
 var app = builder.Build();
 
 // Crée la base ou la met à jour (migrations) avant tout.
 await using (var db = new AppDb())
     await db.Database.MigrateAsync();
 
-// La page web (wwwroot/index.html).
+app.UseHttpsRedirection();
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
+
+// Sans connexion : seule la page de connexion est accessible.
+app.Use(async (ctx, next) =>
+{
+    var path = ctx.Request.Path.Value ?? "";
+    var isPublic = path == "/login.html" || path == "/api/login";
+
+    if (!isPublic && ctx.User.Identity?.IsAuthenticated != true)
+    {
+        // Les appels d'API reçoivent 401 ; les pages sont redirigées vers la connexion.
+        if (path.StartsWith("/api") || path.StartsWith("/hub")) ctx.Response.StatusCode = 401;
+        else ctx.Response.Redirect("/login.html");
+        return;
+    }
+    await next();
+});
+
+// Les pages web (wwwroot).
 app.UseDefaultFiles();
 app.UseStaticFiles();
+
+// Connexion : compare avec le compte administrateur de la configuration.
+app.MapPost("/api/login", async (LoginRequest req, HttpContext ctx, IConfiguration config) =>
+{
+    var user = config["Admin:Username"];
+    var pass = config["Admin:Password"];
+    if (string.IsNullOrEmpty(user) || string.IsNullOrEmpty(pass))
+        return Results.Problem("Compte administrateur non configuré", statusCode: 503);
+
+    // Comparaison à durée constante : le temps de réponse ne révèle rien.
+    var ok = SameText(req.Username, user) & SameText(req.Password, pass);
+    if (!ok) return Results.Unauthorized();
+
+    var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, user)], CookieAuthenticationDefaults.AuthenticationScheme);
+    await ctx.SignInAsync(new ClaimsPrincipal(identity));
+    return Results.NoContent();
+}).RequireRateLimiting("login");
+
+app.MapPost("/api/logout", async (HttpContext ctx) =>
+{
+    await ctx.SignOutAsync();
+    return Results.NoContent();
+});
 
 // Le résumé pour le tableau de bord.
 app.MapGet("/api/dashboard", async (Monitor monitor) =>
@@ -114,3 +185,10 @@ app.MapGet("/api/history", async (string? agentId, string? name, string? country
 app.MapHub<DashboardHub>("/hub");
 
 app.Run();
+
+static bool SameText(string? a, string b) =>
+    CryptographicOperations.FixedTimeEquals(
+        SHA256.HashData(Encoding.UTF8.GetBytes(a ?? "")),
+        SHA256.HashData(Encoding.UTF8.GetBytes(b)));
+
+record LoginRequest(string? Username, string? Password);

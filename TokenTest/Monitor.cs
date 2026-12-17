@@ -26,20 +26,28 @@ public class Monitor : BackgroundService
     private NotificationClient? _notifications;
     private string? _channelId;
 
-    public Monitor(IHubContext<DashboardHub> hub) => _hub = hub;
+    private readonly IConfiguration _config;
+
+    public Monitor(IHubContext<DashboardHub> hub, IConfiguration config)
+    {
+        _hub = hub;
+        _config = config;
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
-        var clientId = Environment.GetEnvironmentVariable("GENESYS_CLIENT_ID");
-        var secret = Environment.GetEnvironmentVariable("GENESYS_SECRET");
+        // Tout vient de la configuration : appsettings.json, user-secrets ou variables d'environnement.
+        var clientId = _config["Genesys:ClientId"];
+        var secret = _config["Genesys:ClientSecret"];
+        var region = _config["Genesys:Region"] ?? "euw2.pure.cloud";
         var demo = string.IsNullOrEmpty(clientId) || string.IsNullOrEmpty(secret);
 
         // Même choix qu'avant : faux serveur ou vrai Genesys.
         var http = demo ? new HttpClient(new FakeGenesys()) : new HttpClient();
         var tokens = demo
             ? new TokenProvider(http, "https://fake/oauth/token", "demo", "demo", TimeSpan.FromSeconds(1))
-            : new TokenProvider(http, "https://login.euw2.pure.cloud/oauth/token", clientId!, secret!, TimeSpan.FromSeconds(60));
-        var apiBase = demo ? "https://fake" : "https://api.euw2.pure.cloud";
+            : new TokenProvider(http, $"https://login.{region}/oauth/token", clientId!, secret!, TimeSpan.FromSeconds(60));
+        var apiBase = demo ? "https://fake" : $"https://api.{region}";
 
         // Genesys envoie un heartbeat toutes les 30 s ; le faux serveur toutes les 4 s.
         var silenceLimit = demo ? TimeSpan.FromSeconds(12) : TimeSpan.FromSeconds(90);

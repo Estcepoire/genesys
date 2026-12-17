@@ -19,7 +19,7 @@
   </style>
 </head>
 <body>
-  <header><strong>Suivi des connexions agents</strong> &nbsp; | &nbsp; <a href="index.html">Tableau de bord</a> &nbsp; <a href="agents.html">Agents</a> &nbsp; <b>Historique</b></header>
+  <header><strong>Suivi des connexions agents</strong> &nbsp; | &nbsp; <a href="index.html">Tableau de bord</a> &nbsp; <a href="agents.html">Agents</a> &nbsp; <b>Historique</b> &nbsp; | &nbsp; <a href="#" id="logout">Déconnexion</a></header>
   <main>
     <h2>Historique des connexions</h2>
 
@@ -42,6 +42,19 @@
   </main>
 
   <script>
+    // Comme fetch, mais renvoie vers la connexion si la session a expiré.
+    async function api(url, options) {
+      const res = await fetch(url, options);
+      if (res.status === 401) location = '/login.html';
+      return res;
+    }
+    document.getElementById('logout').onclick = async e => {
+      e.preventDefault();
+      await fetch('/api/logout', { method: 'POST' });
+      location = '/login.html';
+    };
+  </script>
+  <script>
     // Affiche un texte en évitant d'injecter du HTML.
     const text = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const val = id => document.getElementById(id).value;
@@ -57,7 +70,7 @@
       if (val('from')) q.set('from', new Date(val('from') + 'T00:00:00').toISOString());
       if (val('to')) q.set('to', new Date(val('to') + 'T23:59:59').toISOString());
 
-      const rows = await (await fetch('/api/history?' + q)).json();
+      const rows = await (await api('/api/history?' + q)).json();
       document.getElementById('count').textContent = `${rows.length} connexion(s)`;
 
       document.getElementById('rows').innerHTML = rows.length === 0
@@ -75,7 +88,7 @@
 
     // La liste déroulante des agents surveillés.
     async function loadAgents() {
-      const agents = await (await fetch('/api/agents')).json();
+      const agents = await (await api('/api/agents')).json();
       document.getElementById('agentId').innerHTML += agents
         .map(a => `<option value="${text(a.id)}">${text(a.name)}</option>`).join('');
     }

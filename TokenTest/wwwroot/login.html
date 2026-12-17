@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connexion</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #1f2430; }
+    form { max-width: 340px; margin: 15vh auto; background: #fff; border: 1px solid #e3e5e9; border-radius: 8px;
+           padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+    input { padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; }
+    button { padding: 10px; border: none; border-radius: 6px; background: #2557d6; color: #fff; font: inherit; cursor: pointer; }
+    .error { color: #b91c1c; font-size: 14px; min-height: 1em; margin: 0; }
+  </style>
+</head>
+<body>
+  <form id="form">
+    <h1>Connexion administrateur</h1>
+    <label>Utilisateur <input id="username" autocomplete="username" required autofocus></label>
+    <label>Mot de passe <input id="password" type="password" autocomplete="current-password" required></label>
+    <p class="error" id="error"></p>
+    <button type="submit">Se connecter</button>
+  </form>
+
+  <script>
+    document.getElementById('form').onsubmit = async e => {
+      e.preventDefault();
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: document.getElementById('username').value,
+          password: document.getElementById('password').value,
+        }),
+      });
+
+      // Connecté : on va au tableau de bord.
+      if (res.ok) { location = '/'; return; }
+
+      document.getElementById('error').textContent =
+        res.status === 429 ? 'Trop d\'essais, réessayez dans une minute' :
+        res.status === 503 ? 'Compte administrateur non configuré sur le serveur' :
+        'Identifiants incorrects';
+    };
+  </script>
+</body>
+</html>

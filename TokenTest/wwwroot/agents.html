@@ -25,7 +25,7 @@
   </style>
 </head>
 <body>
-  <header><strong>Suivi des connexions agents</strong> &nbsp; | &nbsp; <a href="index.html">Tableau de bord</a> &nbsp; <b>Agents</b> &nbsp; <a href="history.html">Historique</a></header>
+  <header><strong>Suivi des connexions agents</strong> &nbsp; | &nbsp; <a href="index.html">Tableau de bord</a> &nbsp; <b>Agents</b> &nbsp; <a href="history.html">Historique</a> &nbsp; | &nbsp; <a href="#" id="logout">Déconnexion</a></header>
   <main>
     <section>
       <h2>Utilisateurs Genesys</h2>
@@ -52,6 +52,19 @@
   </main>
 
   <script>
+    // Comme fetch, mais renvoie vers la connexion si la session a expiré.
+    async function api(url, options) {
+      const res = await fetch(url, options);
+      if (res.status === 401) location = '/login.html';
+      return res;
+    }
+    document.getElementById('logout').onclick = async e => {
+      e.preventDefault();
+      await fetch('/api/logout', { method: 'POST' });
+      location = '/login.html';
+    };
+  </script>
+  <script>
     // Affiche un texte en évitant d'injecter du HTML.
     const text = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -61,7 +74,7 @@
     // La liste des utilisateurs Genesys (page + recherche).
     async function loadUsers() {
       const search = document.getElementById('search').value;
-      const res = await fetch(`/api/users?page=${page}&search=${encodeURIComponent(search)}`);
+      const res = await api(`/api/users?page=${page}&search=${encodeURIComponent(search)}`);
       if (!res.ok) {
         document.getElementById('error').textContent = (await res.json()).detail ?? 'Erreur';
         return;
@@ -102,7 +115,7 @@
 
     // La liste des agents surveillés.
     async function loadMonitored() {
-      monitored = await (await fetch('/api/agents')).json();
+      monitored = await (await api('/api/agents')).json();
       document.getElementById('monitored').innerHTML = monitored.length === 0
         ? '<li><small>Aucun agent surveillé</small></li>'
         : monitored.map(m => `
@@ -112,14 +125,14 @@
           </li>`).join('');
 
       document.querySelectorAll('#monitored button').forEach(b => b.onclick = async () => {
-        await fetch(`/api/agents/${encodeURIComponent(b.dataset.id)}`, { method: 'DELETE' });
+        await api(`/api/agents/${encodeURIComponent(b.dataset.id)}`, { method: 'DELETE' });
         await loadMonitored();
       });
       drawUsers();
     }
 
     document.getElementById('add').onclick = async () => {
-      await fetch('/api/agents', {
+      await api('/api/agents', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify([...selected.values()]),

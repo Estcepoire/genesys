@@ -20,7 +20,7 @@
   </style>
 </head>
 <body>
-  <header><strong>Suivi des connexions agents</strong> &nbsp; | &nbsp; <b>Tableau de bord</b> &nbsp; <a href="agents.html">Agents</a> &nbsp; <a href="history.html">Historique</a></header>
+  <header><strong>Suivi des connexions agents</strong> &nbsp; | &nbsp; <b>Tableau de bord</b> &nbsp; <a href="agents.html">Agents</a> &nbsp; <a href="history.html">Historique</a> &nbsp; | &nbsp; <a href="#" id="logout">Déconnexion</a></header>
   <main>
     <div class="cards">
       <div class="card"><span>Agents surveillés</span><b id="total">-</b></div>
@@ -38,6 +38,19 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
   <script>
+    // Comme fetch, mais renvoie vers la connexion si la session a expiré.
+    async function api(url, options) {
+      const res = await fetch(url, options);
+      if (res.status === 401) location = '/login.html';
+      return res;
+    }
+    document.getElementById('logout').onclick = async e => {
+      e.preventDefault();
+      await fetch('/api/logout', { method: 'POST' });
+      location = '/login.html';
+    };
+  </script>
+  <script>
     // Affiche un texte en évitant d'injecter du HTML.
     const text = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -49,7 +62,7 @@
 
     // Recharge le résumé depuis l'API et redessine la page.
     async function load() {
-      const d = await (await fetch('/api/dashboard')).json();
+      const d = await (await api('/api/dashboard')).json();
 
       document.getElementById('total').textContent = d.total;
       document.getElementById('located').textContent = d.withLocation;
