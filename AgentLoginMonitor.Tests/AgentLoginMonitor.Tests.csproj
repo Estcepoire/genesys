@@ -19,7 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\TokenTest\TokenTest.csproj" />
+    <ProjectReference Include="..\AgentLoginMonitor\AgentLoginMonitor.csproj" />
   </ItemGroup>
 
 </Project>

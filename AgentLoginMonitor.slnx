@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="AgentLoginMonitor.Tests/AgentLoginMonitor.Tests.csproj" />
+  <Project Path="AgentLoginMonitor/AgentLoginMonitor.csproj" />
+</Solution>

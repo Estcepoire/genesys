@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 #nullable disable
 
-namespace TokenTest.Migrations
+namespace AgentLoginMonitor.Migrations
 {
     [DbContext(typeof(AppDb))]
     [Migration("20261216135407_InitialCreate")]

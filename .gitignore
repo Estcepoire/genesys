@@ -6,3 +6,5 @@ obj/
 *.db
 .vs/
 .idea/
+*.db-shm
+*.db-wal

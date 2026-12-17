@@ -2,7 +2,7 @@
 
 #nullable disable
 
-namespace TokenTest.Migrations
+namespace AgentLoginMonitor.Migrations
 {
     /// <inheritdoc />
     public partial class AddMonitoredAgents : Migration

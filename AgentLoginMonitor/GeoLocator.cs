@@ -22,7 +22,7 @@ public class GeoLocator
         _http = http;
 
         // Sans "User-Agent", ipapi.co refuse avec 429.
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("TokenTest/1.0");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("AgentLoginMonitor/1.0");
     }
 
     public async Task<GeoLocation?> LocateAsync(string? ip)
