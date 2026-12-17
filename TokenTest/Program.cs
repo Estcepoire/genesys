@@ -182,6 +182,14 @@ app.MapGet("/api/history", async (string? agentId, string? name, string? country
     return rows;
 });
 
+// Simulateur : le corps de la requête est traité comme un message de la WebSocket.
+app.MapPost("/api/simulate", async (HttpRequest req, Monitor monitor) =>
+{
+    using var reader = new StreamReader(req.Body);
+    var json = await reader.ReadToEndAsync();
+    return new { Result = await monitor.SimulateAsync(json) };
+});
+
 app.MapHub<DashboardHub>("/hub");
 
 app.Run();

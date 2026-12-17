@@ -52,6 +52,13 @@ public static class LoginStore
         return await db.Logins.OrderByDescending(l => l.LoginDateTime).Take(count).ToListAsync();
     }
 
+    // L'agent fait-il partie des agents surveillés ?
+    public static async Task<bool> IsMonitoredAsync(string agentId)
+    {
+        await using var db = new AppDb();
+        return await db.Agents.AnyAsync(a => a.Id == agentId);
+    }
+
     public static async Task<int> CountAsync()
     {
         await using var db = new AppDb();

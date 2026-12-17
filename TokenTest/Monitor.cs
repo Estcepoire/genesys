@@ -102,6 +102,10 @@ public class Monitor : BackgroundService
         await fakeServer;
     }
 
+    // Le simulateur : injecte un message comme s'il venait de la WebSocket.
+    public Task<string> SimulateAsync(string json) =>
+        _notifications?.ProcessAsync(json) ?? Task.FromResult("[REJET] application pas encore prête");
+
     // Appelé quand l'administrateur ajoute ou retire un agent.
     public async Task ReloadAgentsAsync()
     {

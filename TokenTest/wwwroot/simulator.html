@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simulateur de notifications</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #1f2430; }
+    header { background: #fff; padding: 16px 24px; border-bottom: 1px solid #e3e5e9; }
+    main { max-width: 1000px; margin: 24px auto; padding: 0 16px; }
+    h2 { margin-top: 0; font-size: 18px; }
+    p.help { color: #6b7280; font-size: 14px; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; align-items: center; }
+    select { padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; }
+    button { padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; font-size: 14px; }
+    button.main { background: #2557d6; color: #fff; border: none; }
+    textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 13px;
+               padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; }
+    ul { list-style: none; padding: 0; font-family: ui-monospace, monospace; font-size: 13px; }
+    li { padding: 4px 0; border-bottom: 1px solid #e3e5e9; }
+  </style>
+</head>
+<body>
+  <header><strong>Suivi des connexions agents</strong> &nbsp; | &nbsp; <a href="index.html">Tableau de bord</a> &nbsp; <a href="agents.html">Agents</a> &nbsp; <a href="history.html">Historique</a> &nbsp; <b>Simulateur</b> &nbsp; | &nbsp; <a href="#" id="logout">Déconnexion</a></header>
+  <main>
+    <h2>Simulateur de notifications</h2>
+    <p class="help">
+      Le message est traité exactement comme s'il venait de la WebSocket Genesys.
+      Pour tester un doublon, cliquez deux fois sur « Envoyer » sans régénérer le message.
+    </p>
+
+    <div class="bar">
+      Agent : <select id="agent"></select>
+    </div>
+    <div class="bar" id="presets"></div>
+
+    <textarea id="payload" rows="20" spellcheck="false"></textarea>
+    <div class="bar"><button class="main" id="send">Envoyer</button></div>
+
+    <ul id="log"></ul>
+  </main>
+
+  <script>
+    // Comme fetch, mais renvoie vers la connexion si la session a expiré.
+    async function api(url, options) {
+      const res = await fetch(url, options);
+      if (res.status === 401) location = '/login.html';
+      return res;
+    }
+    document.getElementById('logout').onclick = async e => {
+      e.preventDefault();
+      await fetch('/api/logout', { method: 'POST' });
+      location = '/login.html';
+    };
+  </script>
+  <script>
+    // Affiche un texte en évitant d'injecter du HTML.
+    const text = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+    // Un message comme ceux de Genesys : l'enveloppe { topicName, eventBody }.
+    function login(agentId, ips, action = 'Authenticate', code = 'USER_AUTH_SUCCESS') {
+      return {
+        topicName: `v2.audits.entitytype.AuthUser.entityid.${agentId}`,
+        version: '2',
+        eventBody: {
+          id: crypto.randomUUID(),
+          userId: agentId,
+          remoteIp: ips,
+          serviceName: 'PeoplePermissions',
+          level: 'USER',
+          eventTime: new Date().toISOString(),
+          message: { localizableMessageCode: code, message: 'successful authentication by user' },
+          action,
+          entityType: 'AuthUser',
+          entity: { id: agentId, name: 'agent@example.com' },
+        },
+      };
+    }
+
+    // Les scénarios du PDF (section 7), plus quelques cas limites.
+    const presets = {
+      'Connexion réussie':          a => login(a, ['8.8.8.8']),
+      'Depuis une autre IP':        a => login(a, ['1.1.1.1']),
+      'IP de test (192.0.2.10)':    a => login(a, ['192.0.2.10']),
+      'Plusieurs IP':               a => login(a, ['10.0.0.5', '81.2.69.142']),
+      'IP privée':                  a => login(a, ['192.168.1.20']),
+      'IP manquante':               a => login(a, []),
+      'IP invalide':                a => login(a, ['999.1.1.1']),
+      'Événement non lié':          a => login(a, ['8.8.8.8'], 'Logout'),
+      'Connexion échouée':          a => login(a, ['8.8.8.8'], 'Authenticate', 'USER_AUTH_FAILURE'),
+      'Heartbeat':                  () => ({ topicName: 'channel.metadata', eventBody: { message: 'WebSocket Heartbeat' } }),
+      'Agent non surveillé':        () => login('00000000-0000-0000-0000-000000000000', ['8.8.8.8']),
+    };
+
+    const payload = document.getElementById('payload');
+    const agentSelect = document.getElementById('agent');
+
+    document.getElementById('presets').innerHTML = Object.keys(presets)
+      .map(name => `<button data-name="${text(name)}">${text(name)}</button>`).join('')
+      + '<button data-name="invalid">JSON invalide</button>';
+
+    document.querySelectorAll('#presets button').forEach(b => b.onclick = () => {
+      payload.value = b.dataset.name === 'invalid'
+        ? '{ "topicName": "v2.audits.entitytype.AuthUser", "eventBody": { '
+        : JSON.stringify(presets[b.dataset.name](agentSelect.value), null, 2);
+    });
+
+    document.getElementById('send').onclick = async () => {
+      const res = await api('/api/simulate', { method: 'POST', body: payload.value });
+      const d = await res.json();
+      document.getElementById('log').insertAdjacentHTML('afterbegin',
+        `<li>${new Date().toLocaleTimeString('fr-FR')}  ${text(d.result)}</li>`);
+    };
+
+    // Les agents surveillés dans la liste.
+    api('/api/agents').then(r => r.json()).then(agents => {
+      agentSelect.innerHTML = agents.length === 0
+        ? '<option value="">Aucun agent surveillé (voir page Agents)</option>'
+        : agents.map(a => `<option value="${text(a.id)}">${text(a.name)}</option>`).join('');
+    });
+  </script>
+</body>
+</html>

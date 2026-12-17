@@ -81,39 +81,42 @@ public class NotificationClient
                 throw new WebSocketException("fermeture annoncée par Genesys");
 
             // Un message qui pose problème ne doit pas couper toute l'écoute.
-            try { await ShowAsync(json); }
+            try { await ProcessAsync(json); }
             catch (Exception ex) { Console.WriteLine($"[ERREUR] traitement d'un message : {ex.Message}"); }
         }
     }
 
-    // On analyse chaque message, on localise l'IP, et on affiche le verdict.
-    private async Task ShowAsync(string json)
+    // Traite un message (venu de la WebSocket ou du simulateur) et renvoie le verdict.
+    public async Task<string> ProcessAsync(string json)
     {
         var r = EventParser.Parse(json);
-        var time = $"{DateTime.Now:HH:mm:ss}";
-
-        switch (r.Verdict)
+        var result = r.Verdict switch
         {
-            case Verdict.Kept:
-                var e = r.Event!;
-                Console.WriteLine($"{time}  [OK] {e.AgentName ?? e.AgentId} connecté depuis {e.Ip ?? "IP inconnue"}");
-                var geo = await _geo.LocateAsync(e.Ip);
-                Console.WriteLine(geo == null
-                    ? "     lieu : localisation inconnue"
-                    : $"     lieu : {geo.City}, {geo.Region}, {geo.Country} ({geo.Latitude}, {geo.Longitude})");
+            Verdict.Ignored => $"[IGNORE] {r.Reason}",
+            Verdict.Invalid => $"[REJET] {r.Reason}",
+            _ => await KeepAsync(r.Event!),
+        };
 
-                // On enregistre, sauf si l'événement est déjà en base.
-                var saved = await LoginStore.SaveAsync(e, geo);
-                Console.WriteLine(saved ? "     [BASE] enregistré" : $"     [DOUBLON] doublon ignoré ({e.EventId[..8]})");
-                if (saved && OnSaved != null) await OnSaved();
-                break;
-            case Verdict.Ignored:
-                Console.WriteLine($"{time}  [IGNORE] ignoré : {r.Reason}");
-                break;
-            case Verdict.Invalid:
-                Console.WriteLine($"{time}  [REJET] rejeté : {r.Reason}");
-                break;
-        }
+        Console.WriteLine($"{DateTime.Now:HH:mm:ss}  {result}");
+        return result;
+    }
+
+    // Connexion réussie : vérifier l'agent, localiser, enregistrer, prévenir la page.
+    private async Task<string> KeepAsync(LoginEvent e)
+    {
+        // Un agent qu'on ne surveille pas (ou plus) : on ignore.
+        if (!await LoginStore.IsMonitoredAsync(e.AgentId))
+            return $"[IGNORE] agent {e.AgentId} non surveillé";
+
+        var geo = await _geo.LocateAsync(e.Ip);
+        var place = geo == null ? "localisation inconnue" : $"{geo.City}, {geo.Country}";
+
+        // On enregistre, sauf si l'événement est déjà en base.
+        if (!await LoginStore.SaveAsync(e, geo))
+            return $"[DOUBLON] événement {e.EventId} déjà enregistré";
+
+        if (OnSaved != null) await OnSaved();
+        return $"[OK] {e.AgentId} depuis {e.Ip ?? "IP inconnue"} : {place}";
     }
 
     // Envoie une requête avec le jeton ; si 401, prend un jeton neuf et réessaie une fois.

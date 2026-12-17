@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="TokenTest.Tests/TokenTest.Tests.csproj" />
+  <Project Path="TokenTest/TokenTest.csproj" />
+</Solution>
