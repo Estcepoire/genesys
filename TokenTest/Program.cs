@@ -86,6 +86,31 @@ app.MapDelete("/api/agents/{id}", async (string id, Monitor monitor) =>
     return Results.NoContent();
 });
 
+// L'historique des connexions, avec filtres, du plus récent au plus ancien.
+app.MapGet("/api/history", async (string? agentId, string? name, string? country, DateTime? from, DateTime? to) =>
+{
+    await using var db = new AppDb();
+    var q = db.Logins.AsQueryable();
+
+    if (!string.IsNullOrWhiteSpace(agentId)) q = q.Where(l => l.AgentId == agentId);
+    if (!string.IsNullOrWhiteSpace(name)) q = q.Where(l => l.AgentName != null && EF.Functions.Like(l.AgentName, $"%{name}%"));
+    if (!string.IsNullOrWhiteSpace(country)) q = q.Where(l => l.Country != null && EF.Functions.Like(l.Country, $"%{country}%"));
+
+    // Les dates sont en UTC dans la base.
+    if (from != null) q = q.Where(l => l.LoginDateTime >= from.Value.ToUniversalTime());
+    if (to != null) q = q.Where(l => l.LoginDateTime <= to.Value.ToUniversalTime());
+
+    var rows = await q.OrderByDescending(l => l.LoginDateTime).Take(500).ToListAsync();
+
+    // SQLite perd le fuseau : on rappelle que les dates sont en UTC.
+    foreach (var r in rows)
+    {
+        r.LoginDateTime = DateTime.SpecifyKind(r.LoginDateTime, DateTimeKind.Utc);
+        r.CreatedAt = DateTime.SpecifyKind(r.CreatedAt, DateTimeKind.Utc);
+    }
+    return rows;
+});
+
 app.MapHub<DashboardHub>("/hub");
 
 app.Run();

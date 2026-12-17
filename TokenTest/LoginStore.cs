@@ -12,12 +12,16 @@ public static class LoginStore
         if (await db.Logins.AnyAsync(l => l.EventId == e.EventId))
             return false;
 
+        // Le vrai nom et l'email viennent de la liste des agents surveillés ;
+        // l'événement, lui, ne donne souvent que l'email dans entity.name.
+        var agent = await db.Agents.FindAsync(e.AgentId);
+
         db.Logins.Add(new LoginRecord
         {
             EventId = e.EventId,
             AgentId = e.AgentId,
-            AgentName = e.AgentName,
-            Email = e.AgentName != null && e.AgentName.Contains('@') ? e.AgentName : null,
+            AgentName = agent?.Name ?? e.AgentName,
+            Email = agent?.Email ?? (e.AgentName != null && e.AgentName.Contains('@') ? e.AgentName : null),
             IpAddress = e.Ip,
             Country = geo?.Country,
             Region = geo?.Region,

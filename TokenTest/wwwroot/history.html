@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Historique des connexions</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #1f2430; }
+    header { background: #fff; padding: 16px 24px; border-bottom: 1px solid #e3e5e9; }
+    main { max-width: 1100px; margin: 24px auto; padding: 0 16px; }
+    h2 { margin-top: 0; font-size: 18px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+    input, select { padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; }
+    button { padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e3e5e9; }
+    th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #e3e5e9; font-size: 14px; }
+    th { background: #f5f6f8; color: #6b7280; }
+    .unknown, small { color: #9ca3af; }
+  </style>
+</head>
+<body>
+  <header><strong>Suivi des connexions agents</strong> &nbsp; | &nbsp; <a href="index.html">Tableau de bord</a> &nbsp; <a href="agents.html">Agents</a> &nbsp; <b>Historique</b></header>
+  <main>
+    <h2>Historique des connexions</h2>
+
+    <div class="filters">
+      <select id="agentId"><option value="">Tous les agents</option></select>
+      <input id="name" placeholder="Nom de l'agent">
+      <input id="country" placeholder="Pays">
+      <label>Du <input type="date" id="from"></label>
+      <label>au <input type="date" id="to"></label>
+      <button id="reset">Effacer les filtres</button>
+    </div>
+
+    <p><small id="count"></small></p>
+    <table>
+      <thead>
+        <tr><th>Date</th><th>Agent</th><th>Email</th><th>IP</th><th>Lieu</th><th>Coordonnées</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </main>
+
+  <script>
+    // Affiche un texte en évitant d'injecter du HTML.
+    const text = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const val = id => document.getElementById(id).value;
+
+    // Recharge l'historique avec les filtres actuels.
+    async function load() {
+      const q = new URLSearchParams();
+      if (val('agentId')) q.set('agentId', val('agentId'));
+      if (val('name')) q.set('name', val('name'));
+      if (val('country')) q.set('country', val('country'));
+
+      // "Du" commence à 00:00, "au" finit à 23:59 : les deux jours sont inclus.
+      if (val('from')) q.set('from', new Date(val('from') + 'T00:00:00').toISOString());
+      if (val('to')) q.set('to', new Date(val('to') + 'T23:59:59').toISOString());
+
+      const rows = await (await fetch('/api/history?' + q)).json();
+      document.getElementById('count').textContent = `${rows.length} connexion(s)`;
+
+      document.getElementById('rows').innerHTML = rows.length === 0
+        ? '<tr><td colspan="6" class="unknown">Aucune connexion</td></tr>'
+        : rows.map(r => `
+          <tr>
+            <td>${new Date(r.loginDateTime).toLocaleString('fr-FR')}</td>
+            <td>${text(r.agentName ?? r.agentId)}</td>
+            <td>${text(r.email ?? '-')}</td>
+            <td>${text(r.ipAddress ?? '-')}</td>
+            <td class="${r.country ? '' : 'unknown'}">${r.country ? text([r.city, r.region, r.country].filter(Boolean).join(', ')) : 'Inconnue'}</td>
+            <td><small>${r.latitude != null ? `${r.latitude.toFixed(3)}, ${r.longitude.toFixed(3)}` : '-'}</small></td>
+          </tr>`).join('');
+    }
+
+    // La liste déroulante des agents surveillés.
+    async function loadAgents() {
+      const agents = await (await fetch('/api/agents')).json();
+      document.getElementById('agentId').innerHTML += agents
+        .map(a => `<option value="${text(a.id)}">${text(a.name)}</option>`).join('');
+    }
+
+    // Chaque changement de filtre relance la recherche (300 ms après la dernière frappe).
+    let timer;
+    document.querySelectorAll('.filters input, .filters select').forEach(el =>
+      el.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 300); });
+
+    document.getElementById('reset').onclick = () => {
+      document.querySelectorAll('.filters input, .filters select').forEach(el => el.value = '');
+      load();
+    };
+
+    loadAgents().then(load);
+  </script>
+</body>
+</html>
